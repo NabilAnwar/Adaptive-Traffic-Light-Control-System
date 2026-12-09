@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulasi Lampu Lalu Lintas 4 Jalur</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="sign"><span>Persimpangan 4 Jalur</span></div>
+  <div class="actions">
+    <span id="bBroker" class="pill off">Broker terputus</span>
+    <span id="bEsp" class="pill off">ESP32 offline</span>
+    <button id="btnDemo" class="btn" aria-pressed="false">Mode demo</button>
+    <button id="btnSet" class="btn solid">Pengaturan</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="stage">
+    <div class="hud">
+      <div class="hud-big" id="sJalur">–</div>
+      <div class="hud-txt"><b id="sFase">Menunggu data</b><span id="sSisa">Belum ada koneksi</span></div>
+    </div>
+    <svg id="scene" viewBox="0 0 1000 700" role="img" aria-label="Persimpangan empat jalur dengan lampu lalu lintas, mobil, pejalan kaki, sensor ultrasonik, dan buzzer">
+      <rect width="1000" height="700" class="grass"/>
+      <g id="flat" transform="matrix(1 .5 -1 .5 500 350)">
+        <path class="walk" d="M-900-115H-115V-900H115V-115H900V115H115V900H-115V115H-900Z"/>
+        <path class="road" d="M-900-90H-90V-900H90V-90H900V90H90V900H-90V90H-900Z"/>
+        <line class="dash" x1="-900" y1="0" x2="-140" y2="0"/>
+        <line class="dash" x1="140" y1="0" x2="900" y2="0"/>
+        <line class="dash" x1="0" y1="-900" x2="0" y2="-140"/>
+        <line class="dash" x1="0" y1="140" x2="0" y2="900"/>
+      </g>
+      <g id="obj"></g>
+    </svg>
+    <p class="hint">Klik tombol biru di pinggir jalan: pejalan kaki akan berjalan, menekan tombol, lalu menyeberang saat lampu jalurnya merah.</p>
+  </section>
+
+  <aside class="side">
+    <section class="card">
+      <h2>Jalur</h2>
+      <div id="rows"></div>
+    </section>
+    <section class="card">
+      <h2>Sensor ultrasonik</h2>
+      <div id="sensors"></div>
+      <p class="mut small">Garis putih pada bar adalah batas deteksi. Objek yang terdeteksi memunculkan mobil yang menunggu di lampu merah.</p>
+    </section>
+    <section class="card">
+      <h2>Buzzer</h2>
+      <div class="chips">
+        <span class="chip" id="bz0">Buzzer 1 · Jalur 1 &amp; 2</span>
+        <span class="chip" id="bz1">Buzzer 2 · Jalur 3 &amp; 4</span>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Log</h2>
+      <ul id="log" class="log"></ul>
+    </section>
+  </aside>
+</main>
+
+<dialog id="dlg">
+  <form id="frm" method="dialog">
+    <h2>Pengaturan koneksi</h2>
+
+    <label for="inBroker">Alamat broker (WebSocket)</label>
+    <input id="inBroker" type="text" spellcheck="false" required>
+
+    <label for="inTopik">Topik dasar</label>
+    <div class="inline">
+      <input id="inTopik" type="text" spellcheck="false" required>
+      <button type="button" id="btnAcak" class="btn">Buat unik</button>
+    </div>
+
+    <label for="inAmbang">Batas deteksi sensor (cm)</label>
+    <input id="inAmbang" type="number" min="10" max="200" step="5" required>
+
+    <label for="inKode">Tempel baris ini di kode Wokwi</label>
+    <div class="inline">
+      <input id="inKode" type="text" readonly>
+      <button type="button" id="btnSalin" class="btn">Salin</button>
+    </div>
+
+    <label class="check"><input id="inSuara" type="checkbox"> Suara menyala</label>
+
+    <div class="dlg-act">
+      <button type="button" id="btnBatal" class="btn">Batal</button>
+      <button class="btn solid" value="simpan">Simpan &amp; sambung</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
