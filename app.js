@@ -1,5 +1,3 @@
-/* Simulasi lalu lintas 4 jalur <-> ESP32 (Wokwi) lewat MQTT WebSocket
-   <dasar>/status (ESP32->web JSON) | <dasar>/online | <dasar>/perintah (web->ESP32 "pejalan1".."pejalan4") */
 (() => {
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
@@ -11,6 +9,13 @@
   const DEF = { broker: 'wss://broker.hivemq.com:8884/mqtt', topik: 'lalulintas/ganti-dengan-nama-unik', ambang: 100, suara: true };
   let cfg = { ...DEF }, tersimpan = false;
   try { const s = localStorage.getItem('lalulintas-cfg'); if (s) { Object.assign(cfg, JSON.parse(s)); tersimpan = true; } } catch (e) { /* abaikan */ }
+
+  /* ---------- waktu ---------- */
+  const periodeDari = (dt) => { const h = Math.floor(dt / 3600) % 24; return h >= 5 && h < 11 ? 'pagi' : h >= 11 && h < 15 ? 'siang' : h >= 15 && h < 18 ? 'sore' : 'malam'; };
+  const dua = (v) => String(Math.floor(v)).padStart(2, '0');
+  const hms = (dt) => { dt = Math.floor(dt) % 86400; return `${dua(dt / 3600)}:${dua((dt / 60) % 60)}:${dua(dt % 60)}`; };
+  const hhmmNow = () => { const n = new Date(); return `${dua(n.getHours())}:${dua(n.getMinutes())}`; };
+  const hhmmDetik = (v) => { const [h, m] = v.split(':'); return (+h) * 3600 + (+m) * 60; };
 
   /* ---------- geometri isometrik ---------- */
   // Jalur 1 = kiri-atas, 2 = kanan-atas, 3 = kanan-bawah, 4 = kiri-bawah
@@ -28,7 +33,7 @@
   }
 
   /* ---------- lapisan objek (diurutkan menurut kedalaman) ---------- */
-  const layer = $('#obj'), flat = $('#flat'), items = [];
+  const layer = $('#obj'), flat = $('#flat'), tint = $('#tint'), items = [];
   const setPos = (it, x, y) => { it.y = y; it.g.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`); };
   const mkI = (x, y) => { const it = { g: el('g', {}), y }; setPos(it, x, y); items.push(it); return it; };
   const mk = (x, y) => mkI(x, y).g;
@@ -119,7 +124,9 @@
   let lampCol = ['merah', 'merah', 'merah', 'merah'];
   let pejalan = [false, false, false, false];
   let cmArr = [-1, -1];
+  let modeNow = 'otomatis';
   const terdeteksi = (i) => cmArr[i] > 0 && cmArr[i] <= cfg.ambang;
+  const boleh = (k) => lampCol[k] === 'hijau' || (modeNow === 'malam' && lampCol[k] === 'kuning');
 
   /* ---------- suara ---------- */
   let ac = null;
@@ -140,7 +147,7 @@
   /* ---------- panel samping ---------- */
   const rows = $('#rows'), sensorBox = $('#sensors'), logEl = $('#log');
   ARMS.forEach((_, k) => rows.insertAdjacentHTML('beforeend',
-    `<div class="row"><i class="dot" id="dot${k}"></i><b>Jalur ${k + 1}</b><button class="pbtn" data-j="${k}">Panggil pejalan</button><small id="ph${k}"></small></div>`));
+    `<div class="row"><i class="dot" id="dot${k}"></i><b id="jn${k}">Jalur ${k + 1}</b><button class="pbtn" data-j="${k}">Panggil pejalan</button><small id="ph${k}"></small></div>`));
   rows.addEventListener('click', (e) => { const b = e.target.closest('.pbtn'); if (b) panggil(+b.dataset.j); });
   [0, 1].forEach((s) => sensorBox.insertAdjacentHTML('beforeend',
     `<div class="sens"><div class="sens-top"><span>Sensor ${s + 1} · Jalur ${s * 2 + 1} &amp; ${s * 2 + 2}</span><b id="cm${s}">–</b></div>` +
@@ -154,38 +161,73 @@
   const setPill = (n, c, t) => { n.className = `pill ${c}`; n.textContent = t; };
 
   /* ---------- render status ---------- */
-  const NAMA = { hijau: 'Hijau', kuning: 'Kuning', merah: 'Merah, pejalan kaki menyeberang' };
-  let lastLog = '';
-  function render(s) {
-    lampCol = s.lampu; pejalan = s.pejalan; cmArr = s.cm;
+  const NAMA_W = { hijau: 'Hijau', kuning: 'Kuning', merah: 'Merah' };
+  const LEVEL = ['Jalur sepi', 'Ada antrean', 'Antrean padat', 'Macet'];
+  const PERIODE = { pagi: 'Pagi', siang: 'Siang', sore: 'Sore', malam: 'Malam' };
+  const MODE_NAMA = { otomatis: 'Otomatis', pejalan: 'Penyeberangan pejalan kaki', manual: 'Manual', malam: 'Malam', darurat: 'Darurat', kemacetan: 'Kemacetan' };
+  const MODE_INFO = {
+    otomatis: 'Lampu bergilir otomatis. Hijau 3 detik bila sepi, 7 detik bila ada antrean.',
+    pejalan: 'Jalur yang dilewati pejalan dan jalur di depannya merah, buzzer berbunyi.',
+    manual: 'Kamu yang menentukan jalur hijau. Peralihan tetap lewat kuning.',
+    malam: 'Lalu lintas sepi: semua lampu kuning berkedip, pengendara berhati-hati.',
+    darurat: 'Jalur kendaraan darurat hijau, jalur lain merah.',
+    kemacetan: 'Antrean padat: hijau diperpanjang menjadi 12 detik, macet 17 detik.'
+  };
+  const KOSONG = { aktif: 0, fase: '', mode: 'otomatis', sisa: 0, total: 0, jam: '--:--:--', periode: '', cm: [-1, -1], lvl: [0, 0, 0, 0],
+    lampu: ['merah', 'merah', 'merah', 'merah'], pejalan: [false, false, false, false], tunda: [false, false, false, false],
+    buzzer: [false, false], manual: false, darurat: 0, ket: '' };
+  let lastKet = '';
+  function render(raw) {
+    const s = { ...KOSONG, ...raw }, mal = s.mode === 'malam';
+    lampCol = s.lampu; pejalan = s.pejalan; cmArr = s.cm; modeNow = s.mode;
     s.lampu.forEach((c, k) => {
       lamps[k].r.classList.toggle('on', c === 'merah');
       lamps[k].y.classList.toggle('on', c === 'kuning');
       lamps[k].g.classList.toggle('on', c === 'hijau');
-      lamps[k].cd.textContent = (s.aktif - 1 === k && c !== 'merah') ? s.sisa : '';
+      lamps[k].cd.textContent = (s.aktif - 1 === k && c !== 'merah' && s.sisa >= 0 && !mal) ? s.sisa : '';
       $(`#dot${k}`).className = `dot ${c}`;
+      $(`#jn${k}`).textContent = `Jalur ${k + 1} · ${mal && c === 'kuning' ? 'Kuning kedip' : NAMA_W[c]}`;
       zebra[k].classList.toggle('on', s.pejalan[k]);
       const ph = $(`#ph${k}`);
-      ph.textContent = s.pejalan[k] ? 'Pejalan kaki sedang menyeberang' : (terdeteksi(k >> 1) ? 'Ada kendaraan menunggu' : 'Jalur sepi');
+      ph.textContent = `${LEVEL[s.lvl[k]]} · Seberang: ${s.pejalan[k] ? 'aktif' : s.tunda[k] ? 'menunggu' : 'tidak aktif'}`;
       ph.className = s.pejalan[k] ? 'go' : '';
     });
-    $('#sJalur').textContent = s.aktif ? `J${s.aktif}` : '–';
-    $('#sJalur').className = `hud-big ${s.fase || ''}`;
-    $('#sFase').textContent = s.aktif ? (NAMA[s.fase] || s.fase) : 'Menunggu data';
-    $('#sSisa').textContent = s.aktif ? ((s.fase === 'merah') ? 'Menunggu pejalan kaki selesai' : `Sisa ${s.sisa} detik`) : 'Belum ada koneksi';
+
+    const ada = s.aktif > 0;
+    $('#sJalur').textContent = !ada ? '–' : mal ? '☾' : s.fase === 'merah' ? '–' : `J${s.aktif}`;
+    $('#sJalur').className = `hud-big ${!ada ? '' : mal ? 'kuning' : s.fase}`;
+    let judul, sub;
+    if (!ada) { judul = 'Menunggu data'; sub = 'Belum ada koneksi'; }
+    else if (mal) { judul = 'Mode malam · kuning berkedip'; sub = 'Pengendara berhati-hati'; }
+    else if (s.fase === 'merah') { judul = 'Semua jalur merah'; sub = s.darurat ? 'Menyiapkan jalur darurat' : s.mode === 'manual' ? 'Menunggu perintah manual' : 'Menunggu pejalan kaki selesai'; }
+    else { judul = `Jalur ${s.aktif} · ${NAMA_W[s.fase]}`; sub = s.sisa < 0 ? 'Tanpa batas waktu' : `Sisa ${s.sisa} detik${s.total ? ` dari ${s.total}` : ''}`; }
+    $('#sFase').textContent = judul; $('#sSisa').textContent = sub;
+
+    $('#sJam').textContent = s.jam.slice(0, 5); $('#cJam').textContent = s.jam;
+    $('#sPeriode').textContent = PERIODE[s.periode] || 'Belum ada data'; $('#cPeriode').textContent = PERIODE[s.periode] || '–';
+    tint.setAttribute('fill', s.periode === 'sore' ? '#ff8a2a' : '#0a1a4a');
+    tint.setAttribute('opacity', s.periode === 'malam' ? .4 : s.periode === 'sore' ? .14 : 0);
+
+    $('#mNama').textContent = MODE_NAMA[s.mode] || s.mode; $('#mNama').className = `mode-badge ${s.mode}`;
+    $('#mInfo').textContent = MODE_INFO[s.mode] || ''; $('#mKet').textContent = s.ket || '–';
+    const bm = $('#btnManual'); bm.setAttribute('aria-pressed', String(s.manual)); bm.textContent = `Mode manual: ${s.manual ? 'menyala' : 'mati'}`;
+    $('#dInfo').textContent = s.darurat ? `Pemadam menuju jalur ${s.darurat}. Jalur ${s.darurat} hijau, jalur lain merah.` : 'Jalur yang dilalui mobil pemadam otomatis hijau, jalur lain merah.';
+
     s.cm.forEach((cm, i) => {
-      const ada = terdeteksi(i), label = cm > 0 ? `${Math.round(cm)} cm` : 'tak ada pantulan';
-      sensors[i].textContent = label; sensors[i].classList.toggle('hit', ada);
-      $(`#cm${i}`).textContent = label + (ada ? ' · ada objek' : '');
+      const det = terdeteksi(i), label = cm > 0 ? `${Math.round(cm)} cm` : 'tak ada pantulan';
+      sensors[i].textContent = label; sensors[i].classList.toggle('hit', det);
+      $(`#cm${i}`).textContent = label + (det ? ' · ada objek' : '');
       $(`#bar${i}`).style.width = cm > 0 ? `${Math.min(cm, 200) / 2}%` : '0%';
-      $(`#bar${i}`).classList.toggle('hit', ada);
+      $(`#bar${i}`).classList.toggle('hit', det);
     });
     document.querySelectorAll('.thr').forEach((u) => { u.style.left = `${cfg.ambang / 2}%`; });
     s.buzzer.forEach((on, b) => { buzzers[b].classList.toggle('bz-on', on); $(`#bz${b}`).classList.toggle('on', on); suaraBuzzer(b, on); });
-    const r = `${s.aktif}-${s.fase}`;
-    if (s.aktif && r !== lastLog) { lastLog = r; log(`Jalur ${s.aktif}: ${NAMA[s.fase] || s.fase}`); }
+
+    if (s.darurat > 0) { if (truk && truk.selesai) hapusTruk(); if (!truk && !trukSelesai) buatTruk(s.darurat - 1); }
+    else { trukSelesai = false; if (truk && !truk.selesai) hapusTruk(); }
+
+    if (s.ket && s.ket !== lastKet) { lastKet = s.ket; log(s.ket); }
   }
-  const KOSONG = { aktif: 0, fase: '', sisa: 0, cepat: false, cm: [-1, -1], lampu: ['merah', 'merah', 'merah', 'merah'], pejalan: [false, false, false, false], buzzer: [false, false] };
 
   /* ---------- mobil ---------- */
   const STOP = 161, GAP = 58, KEC = 150, WARNA = ['#d94a3a', '#2f7de1', '#f2b01e', '#2faa6b', '#8a5bd1', '#e8e8e8'];
@@ -200,7 +242,7 @@
   }
   function geserMobil(dt) {
     ARMS.forEach((d, k) => {
-      const list = cars[k], det = terdeteksi(k >> 1), hijau = lampCol[k] === 'hijau';
+      const list = cars[k], det = terdeteksi(k >> 1), hijau = boleh(k);
       if (det && list.length < 2 && (!list.length || list[list.length - 1].d < 430)) list.push(buatMobil(k));
       list.forEach((c, i) => {
         const depan = list[i - 1];
@@ -217,6 +259,42 @@
         return !hapus;
       });
     });
+  }
+
+  /* ---------- mobil pemadam kebakaran ---------- */
+  let truk = null, trukSelesai = false;
+  function buatTruk(k) {
+    const it = mkI(0, 0), g = it.g, ax = ARMS[k][0] !== 0, sg = -(ax ? ARMS[k][0] : ARMS[k][1]);
+    const dim = (a, w) => ax ? [a[0], a[1], -w, w] : [-w, w, a[0], a[1]];
+    const body = sg > 0 ? [-30, 8] : [-8, 30], cab = sg > 0 ? [8, 30] : [-30, -8];
+    el('ellipse', { rx: 36, ry: 15, class: 'shadow', cy: 2 }, g);
+    const bagian = [[body, 17, '#c9281c'], [cab, 22, '#e8392a']];
+    (sg > 0 ? bagian : bagian.reverse()).forEach(([a, h, c]) => box(g, ...dim(a, 13), 2, h, c));
+    box(g, ...dim([body[0] + 4, body[1] - 4], 4), 17, 20, '#f4f4f4');
+    const ac = (cab[0] + cab[1]) / 2, pr = (x, y) => [x - y, (x + y) / 2 - 27];
+    [-7, 7].forEach((o, i) => { const [cx, cy] = ax ? pr(ac, o) : pr(o, ac); el('circle', { cx, cy, r: 3.2, class: `siren ${i ? 'b' : 'a'}` }, g); });
+    txt(g, 'tag', 24, 'DAMKAR');
+    truk = { it, k, d: 560, selesai: false, sir: 0, hi: false };
+    log(`Mobil pemadam masuk dari jalur ${k + 1}`);
+  }
+  function hapusTruk() {
+    if (!truk) return;
+    truk.it.g.remove(); items.splice(items.indexOf(truk.it), 1); truk = null;
+  }
+  function geserTruk(dt) {
+    if (!truk) return;
+    const T = truk, hijau = boleh(T.k);
+    const batas = (!hijau && T.d >= STOP - 1) ? STOP : -Infinity;
+    T.d = Math.max(batas, T.d - 240 * dt);
+    const [px, py] = proj(...at(ARMS[T.k], T.d, 72)); setPos(T.it, px, py);
+    T.sir -= dt;
+    if (T.sir <= 0) { T.sir = .35; T.hi = !T.hi; beep(T.hi ? 960 : 720, 300, .03); }
+    if (!T.selesai && T.d < -120) {
+      T.selesai = true; trukSelesai = true;
+      log('Mobil pemadam sudah melewati persimpangan');
+      kirimPerintah('darurat:off');
+    }
+    if (T.d < -580) hapusTruk();
   }
 
   /* ---------- orang-orangan penekan tombol ---------- */
@@ -277,7 +355,7 @@
   function menyeberang(P) { P.st = 'cross'; jalan(P, [P.pt.START, P.pt.END], () => { P.st = 'gone'; P.timer = 0; }); }
 
   /* ---------- MQTT ---------- */
-  let client = null, espOnline = false, lastMsg = 0;
+  let client = null, espOnline = false, lastMsg = 0, jamReal = true;
   const bBroker = $('#bBroker'), bEsp = $('#bEsp');
   function sambung() {
     if (typeof mqtt === 'undefined') { log('Pustaka MQTT gagal dimuat. Periksa koneksi internet.'); return; }
@@ -286,7 +364,13 @@
     const base = cfg.topik;
     setPill(bBroker, 'wait', 'Broker menyambung…');
     client = mqtt.connect(cfg.broker, { clientId: 'web-lalulintas-' + Math.random().toString(16).slice(2, 10), reconnectPeriod: 3000, connectTimeout: 8000 });
-    client.on('connect', () => { setPill(bBroker, 'on', 'Broker terhubung'); client.subscribe([`${base}/status`, `${base}/online`]); log(`Terhubung, mendengarkan ${base}/…`); });
+    client.on('connect', () => {
+      setPill(bBroker, 'on', 'Broker terhubung');
+      client.subscribe([`${base}/status`, `${base}/online`]);
+      client.publish(`${base}/perintah`, `ambang:${cfg.ambang}`);
+      if (jamReal) kirimJam(hhmmNow());
+      log(`Terhubung, mendengarkan ${base}/…`);
+    });
     client.on('close', () => setPill(bBroker, 'off', 'Broker terputus'));
     client.on('error', (e) => log('Kesalahan MQTT: ' + e.message));
     client.on('message', (topic, payload) => {
@@ -300,44 +384,152 @@
   }
   setInterval(() => { if (espOnline && lastMsg && Date.now() - lastMsg > 4000 && !demo.on) setPill(bEsp, 'wait', 'ESP32 tidak mengirim data'); }, 1000);
 
+  function kirimPerintah(p) {
+    if (demo.on) { demoPerintah(p); return true; }
+    if (!client || !client.connected) { log(`Perintah "${p}" gagal: belum terhubung ke broker.`); return false; }
+    client.publish(`${cfg.topik}/perintah`, p);
+    return true;
+  }
   function kirim(k) {
-    if (demo.on) { demoTekan(k); log(`[demo] Tombol pejalan kaki jalur ${k + 1} ditekan`); return; }
-    if (!client || !client.connected) { log(`Tombol ${k + 1} ditekan, tetapi belum terhubung ke broker.`); return; }
-    client.publish(`${cfg.topik}/perintah`, `pejalan${k + 1}`);
-    log(`Tombol pejalan kaki jalur ${k + 1} ditekan`);
+    if (kirimPerintah(`pejalan${k + 1}`)) log(`${demo.on ? '[demo] ' : ''}Tombol pejalan kaki jalur ${k + 1} ditekan`);
+  }
+  function kirimJam(v) {
+    if (demo.on) { demoPerintah(`jam:${v}`); return; }
+    if (client && client.connected) client.publish(`${cfg.topik}/jam`, v, { retain: true });
   }
 
   /* ---------- mode demo (tanpa ESP32, logika sama dengan kode Wokwi) ---------- */
-  const demo = { on: false, aktif: 0, fase: 'hijau', mulai: 0, cm: [160, 160], tunda: [0, 0, 0, 0], pj: [0, 0, 0, 0], pjm: [0, 0, 0, 0], timer: null };
+  const demo = { on: false, aktif: 0, fase: 'hijau', mulai: 0, cm: [160, 160], tunda: [0, 0, 0, 0], pj: [0, 0, 0, 0], pjm: [0, 0, 0, 0], tekan: [0, 0, 0, 0],
+    manual: false, mt: -1, darurat: -1, malam: false, mode: 'otomatis', ket: '', d0: 0, t0: 0, tenang: false, tm: 0, pp: '', timer: null };
+  const dDetik = () => (demo.d0 + (Date.now() - demo.t0) / 1000) % 86400;
+  const dLvl = (cm) => (cm <= 0 || cm > cfg.ambang) ? 0 : cm <= cfg.ambang * .3 ? 3 : cm <= cfg.ambang * .6 ? 2 : 1;
+  const dLvlJ = (j) => dLvl(demo.cm[j >> 1]);
+  const dDur = (j) => [3000, 7000, 12000, 17000][dLvlJ(j)];
+  const dBlok = (j) => !!(demo.pj[j] || demo.pj[(j + 2) % 4]);
   const setF = (f) => { demo.fase = f; demo.mulai = Date.now(); };
-  const mulaiP = (j) => { demo.pj[j] = 1; demo.pjm[j] = Date.now(); };
+  const ket = (m) => { demo.ket = m; };
+  const mulaiP = (j) => { demo.pj[j] = 1; demo.pjm[j] = Date.now(); ket(`Pejalan jalur ${j + 1} menyeberang: jalur ${j + 1} dan ${(j + 2) % 4 + 1} merah, buzzer ${(j >> 1) + 1} bunyi`); };
+  function dBoleh(j, now) {
+    const l = (j + 2) % 4;
+    if (demo.darurat >= 0 && (demo.darurat === j || demo.darurat === l)) return false;
+    if (demo.mode === 'malam') return now - demo.tekan[j] >= 2000;
+    if (demo.fase === 'merah') return true;
+    return demo.aktif !== j && demo.aktif !== l;
+  }
+  const dTunda = (now) => { for (let j = 0; j < 4; j++) if (demo.tunda[j] && dBoleh(j, now)) { demo.tunda[j] = 0; mulaiP(j); } };
+  function dTarget() {
+    if (demo.darurat >= 0) return demo.darurat;
+    if (demo.manual) return demo.mt;
+    for (let i = 1; i <= 4; i++) { const j = (demo.aktif + i) % 4; if (!dBlok(j)) return j; }
+    return (demo.aktif + 1) % 4;
+  }
+  function dCoba() {
+    const t = dTarget();
+    if (t < 0 || dBlok(t)) return;
+    demo.aktif = t; setF('hijau');
+    if (demo.darurat >= 0) ket(`Jalur ${t + 1} hijau: prioritas kendaraan darurat, jalur lain merah`);
+    else if (demo.manual) ket(`Manual: jalur ${t + 1} hijau, jalur lain merah`);
+    else ket(`Jalur ${t + 1} hijau ${dDur(t) / 1000} dtk: antrean ${LEVEL[dLvlJ(t)].toLowerCase()}`);
+  }
+  const dKuning = (alasan) => { setF('kuning'); ket(`Jalur ${demo.aktif + 1} kuning: ${alasan}`); };
   function demoTekan(j) {
-    if (j === demo.aktif && demo.fase === 'hijau') { demo.tunda[j] = 1; setF('kuning'); }
-    else if (j === demo.aktif && demo.fase === 'kuning') demo.tunda[j] = 1;
-    else mulaiP(j);
+    const d = demo, l = (j + 2) % 4;
+    if (d.pj[j] || d.tunda[j]) return;
+    d.tunda[j] = 1; d.tekan[j] = Date.now();
+    const konflik = d.fase !== 'merah' && (d.aktif === j || d.aktif === l);
+    if (d.darurat >= 0 && (d.darurat === j || d.darurat === l)) ket(`Tombol ${j + 1} ditunda: ada kendaraan darurat di jalur ${d.darurat + 1}`);
+    else if (d.mode === 'malam') ket(`Tombol ${j + 1}: jalur ${j + 1} dan ${l + 1} segera merah`);
+    else if (konflik && d.fase === 'hijau') { setF('kuning'); ket(`Tombol ${j + 1}: jalur ${d.aktif + 1} kuning lalu merah, jalur ${l + 1} juga merah`); }
+    else if (konflik) ket(`Tombol ${j + 1}: menunggu jalur ${d.aktif + 1} merah`);
+    else ket(`Tombol ${j + 1}: jalur ${j + 1} dan ${l + 1} sudah merah`);
+  }
+  function demoPerintah(p) {
+    const d = demo; let m;
+    const manualOn = () => { if (!d.manual) { d.manual = true; d.mt = d.fase === 'hijau' && d.mode !== 'malam' ? d.aktif : -1; } };
+    if ((m = /^pejalan([1-4])$/.exec(p))) demoTekan(+m[1] - 1);
+    else if (p === 'manual:on') { manualOn(); ket('Mode manual dinyalakan'); }
+    else if (p === 'manual:off') { d.manual = false; d.mt = -1; ket('Mode manual dimatikan, kembali otomatis'); }
+    else if ((m = /^hijau:([1-4])$/.exec(p))) { manualOn(); d.mt = +m[1] - 1; ket(`Manual: jalur ${m[1]} diminta hijau`); }
+    else if (p === 'merah') { manualOn(); d.mt = -1; ket('Manual: semua jalur merah'); }
+    else if (p === 'lanjut') { manualOn(); d.mt = (d.aktif + 1) % 4; ket(`Manual: lanjut ke jalur ${d.mt + 1}`); }
+    else if (p === 'darurat:off') { d.darurat = -1; ket('Kendaraan darurat sudah lewat, kembali ke mode normal'); }
+    else if ((m = /^darurat:([1-4])$/.exec(p))) { d.darurat = +m[1] - 1; ket(`Darurat: kendaraan darurat dari jalur ${m[1]}, jalur lain merah`); }
+    else if ((m = /^jam:(\d+):(\d+)$/.exec(p))) { d.d0 = +m[1] * 3600 + +m[2] * 60; d.t0 = Date.now(); }
   }
   function demoStep() {
-    const now = Date.now();
-    for (let j = 0; j < 4; j++) if (demo.pj[j] && now - demo.pjm[j] >= 4000) demo.pj[j] = 0;
-    const cm = demo.cm[demo.aktif >> 1], cepat = !(cm > 0 && cm <= cfg.ambang), dh = cepat ? 3000 : 7000;
-    if (demo.fase === 'hijau' && now - demo.mulai >= dh) setF('kuning');
-    else if (demo.fase === 'kuning' && now - demo.mulai >= 2000) {
-      if (demo.tunda[demo.aktif]) { demo.tunda[demo.aktif] = 0; mulaiP(demo.aktif); }
-      demo.aktif = (demo.aktif + 1) % 4; setF(demo.pj[demo.aktif] ? 'merah' : 'hijau');
-    } else if (demo.fase === 'merah' && !demo.pj[demo.aktif]) setF('hijau');
-    const sisa = Math.max(0, Math.ceil(((demo.fase === 'hijau' ? dh : 2000) - (now - demo.mulai)) / 1000));
-    render({ aktif: demo.aktif + 1, fase: demo.fase, sisa, cepat, cm: demo.cm,
-      lampu: [0, 1, 2, 3].map((j) => (j === demo.aktif && demo.fase === 'hijau') ? 'hijau' : (j === demo.aktif && demo.fase === 'kuning') ? 'kuning' : 'merah'),
-      pejalan: demo.pj.map(Boolean), buzzer: [0, 1].map((b) => !!(demo.pj[b * 2] || demo.pj[b * 2 + 1])) });
+    const d = demo, now = Date.now();
+    const lv = [0, 1, 2, 3].map(dLvlJ), mx = Math.max(...lv);
+    for (let j = 0; j < 4; j++) if (d.pj[j] && now - d.pjm[j] >= 4000) { d.pj[j] = 0; ket(`Penyeberangan jalur ${j + 1} selesai`); }
+
+    const pm = periodeDari(dDetik()), mw = pm === 'malam', tenang = mx < (mw ? 2 : 1);
+    if (pm !== d.pp) { d.pp = pm; d.malam = false; d.tenang = tenang; d.tm = now; ket(`Waktu masuk periode ${pm}`); }
+    if (tenang !== d.tenang) { d.tenang = tenang; d.tm = now; }
+    const lama = now - d.tm;
+    if (!d.malam && tenang && lama >= (mw ? 3000 : 20000)) d.malam = true;
+    if (d.malam && !tenang && lama >= 3000) d.malam = false;
+
+    const baru = d.darurat >= 0 ? 'darurat' : d.manual ? 'manual' : d.malam ? 'malam'
+      : (d.pj.some(Boolean) || d.tunda.some(Boolean)) ? 'pejalan' : mx >= 2 ? 'kemacetan' : 'otomatis';
+    if (baru !== d.mode) {
+      if (d.mode === 'malam') setF('merah');
+      d.mode = baru;
+      if (baru === 'malam') ket(mw ? 'Mode malam: malam hari dan lalu lintas sepi, kuning berkedip' : 'Mode malam: lalu lintas sangat sepi, kuning berkedip');
+      else if (baru === 'otomatis') ket('Kembali ke mode otomatis');
+      else if (baru === 'kemacetan') ket('Mode kemacetan: antrean padat, hijau diperpanjang');
+    }
+
+    dTunda(now);
+    if (d.mode !== 'malam') {
+      if (d.fase === 'hijau') {
+        if (dBlok(d.aktif)) dKuning('pejalan menyeberang');
+        else if (d.darurat >= 0) { if (d.aktif !== d.darurat) dKuning('memberi jalan kendaraan darurat'); }
+        else if (d.manual) { if (d.mt !== d.aktif) dKuning('perintah manual'); }
+        else if (now - d.mulai >= dDur(d.aktif)) dKuning('waktu hijau habis');
+      } else if (d.fase === 'kuning') {
+        if (now - d.mulai >= 2000) { setF('merah'); dTunda(now); dCoba(); }
+      } else dCoba();
+    }
+
+    const tanpa = d.manual || d.darurat >= 0, mal = d.mode === 'malam';
+    const total = mal || d.fase === 'merah' ? 0 : d.fase === 'kuning' ? 2 : tanpa ? 0 : dDur(d.aktif) / 1000;
+    const sisa = mal || d.fase === 'merah' ? 0 : d.fase === 'hijau' && tanpa ? -1
+      : Math.max(0, Math.ceil(((d.fase === 'hijau' ? dDur(d.aktif) : 2000) - (now - d.mulai)) / 1000));
+    const warna = (j) => dBlok(j) ? 'merah' : mal ? 'kuning' : (j === d.aktif && d.fase === 'hijau') ? 'hijau' : (j === d.aktif && d.fase === 'kuning') ? 'kuning' : 'merah';
+    render({ aktif: d.aktif + 1, fase: d.fase, mode: d.mode, sisa, total, jam: hms(dDetik()), periode: pm, cm: d.cm, lvl: lv,
+      lampu: [0, 1, 2, 3].map(warna), pejalan: d.pj.map(Boolean), tunda: d.tunda.map(Boolean),
+      buzzer: [0, 1].map((b) => !!(d.pj[b * 2] || d.pj[b * 2 + 1])), manual: d.manual, darurat: d.darurat + 1, ket: d.ket });
   }
   $('#btnDemo').addEventListener('click', (e) => {
     demo.on = !demo.on;
     e.currentTarget.setAttribute('aria-pressed', String(demo.on)); document.body.classList.toggle('demo', demo.on);
     clearInterval(demo.timer);
-    if (demo.on) { setF('hijau'); demo.aktif = 0; demo.timer = setInterval(demoStep, 100); log('Mode demo menyala: geser slider sensor untuk menghadirkan mobil.'); }
-    else { render(KOSONG); log('Mode demo mati.'); }
+    if (demo.on) {
+      Object.assign(demo, { aktif: 0, manual: false, mt: -1, darurat: -1, malam: false, mode: 'otomatis', pp: '', tunda: [0, 0, 0, 0], pj: [0, 0, 0, 0], ket: 'Mode demo dimulai, mode otomatis' });
+      demo.d0 = hhmmDetik(jamReal ? hhmmNow() : inJam.value); demo.t0 = Date.now(); setF('hijau');
+      demo.timer = setInterval(demoStep, 100); log('Mode demo menyala: geser slider sensor untuk menghadirkan mobil.');
+    } else { render(KOSONG); log('Mode demo mati.'); }
   });
   document.querySelectorAll('.demo-only').forEach((r) => r.addEventListener('input', () => { demo.cm[+r.dataset.s] = +r.value; }));
+
+  /* ---------- kontrol: waktu, manual, darurat ---------- */
+  const inReal = $('#inReal'), inJam = $('#inJam');
+  inJam.value = hhmmNow();
+  function aturJam(v) {
+    if (!v) return;
+    jamReal = false; inReal.checked = false; inJam.value = v; kirimJam(v);
+    log(`Jam simulasi diatur ke ${v}`);
+  }
+  inReal.addEventListener('change', () => { jamReal = inReal.checked; if (jamReal) { inJam.value = hhmmNow(); kirimJam(inJam.value); log('Jam mengikuti perangkat'); } });
+  $('#btnJam').addEventListener('click', () => aturJam(inJam.value));
+  document.querySelectorAll('[data-jam]').forEach((b) => b.addEventListener('click', () => aturJam(b.dataset.jam)));
+  setInterval(() => { if (jamReal) { inJam.value = hhmmNow(); kirimJam(inJam.value); } }, 30000);
+
+  $('#btnManual').addEventListener('click', (e) => kirimPerintah(e.currentTarget.getAttribute('aria-pressed') === 'true' ? 'manual:off' : 'manual:on'));
+  document.querySelectorAll('[data-hj]').forEach((b) => b.addEventListener('click', () => kirimPerintah(`hijau:${b.dataset.hj}`)));
+  $('#btnMerah').addEventListener('click', () => kirimPerintah('merah'));
+  $('#btnLanjut').addEventListener('click', () => kirimPerintah('lanjut'));
+  $('#btnDarurat').addEventListener('click', () => { if (!truk) kirimPerintah(`darurat:${$('#selDarurat').value}`); });
+  $('#btnBatalDarurat').addEventListener('click', () => { if (kirimPerintah('darurat:off')) { if (truk) hapusTruk(); log('Mode darurat dibatalkan'); } });
 
   /* ---------- dialog pengaturan ---------- */
   const dlg = $('#dlg'), inB = $('#inBroker'), inT = $('#inTopik'), inA = $('#inAmbang'), inK = $('#inKode'), inS = $('#inSuara');
@@ -360,7 +552,8 @@
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(.05, (now - last) / 1000); last = now;
-    geserMobil(dt); orang.forEach((P) => geserOrang(P, dt, now / 1000)); urut();
+    if (modeNow === 'malam') { const on = Math.floor(now / 500) % 2 === 0; lamps.forEach((l, k) => { if (lampCol[k] === 'kuning') l.y.classList.toggle('on', on); }); }
+    geserMobil(dt); geserTruk(dt); orang.forEach((P) => geserOrang(P, dt, now / 1000)); urut();
     requestAnimationFrame(frame);
   }
   render(KOSONG);
