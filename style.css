@@ -157,3 +157,44 @@ dialog input[type="text"], dialog input[type="number"] {
 @media (prefers-reduced-motion: reduce) {
   .wave, .zebra.on polygon, .bz-on .bwave { animation: none; opacity: .8; }
 }
+
+/* ===== mode, waktu, kontrol ===== */
+.hud2 {
+  position: absolute; right: 14px; top: 14px; z-index: 2; display: flex; flex-direction: column; align-items: flex-end;
+  padding: 8px 14px; border-radius: 12px; background: rgba(15,22,28,.85); border: 1px solid var(--line); backdrop-filter: blur(4px);
+}
+.hud2 b { font: 700 1.5rem "Barlow Semi Condensed", sans-serif; line-height: 1.1; }
+.hud2 span { color: var(--mut); font-size: .85rem; }
+
+.mode-badge { display: inline-block; padding: 5px 14px; border-radius: 8px; font: 700 1rem "Barlow Semi Condensed", sans-serif; background: #2a3a46; }
+.mode-badge.otomatis { background: #1d5fae; } .mode-badge.pejalan { background: #b98200; color: #20180a; }
+.mode-badge.manual { background: #6b45b8; } .mode-badge.malam { background: #2b3a8c; }
+.mode-badge.darurat { background: #c8321f; } .mode-badge.kemacetan { background: #c4651a; }
+.keputusan { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 0; font-size: .9rem; }
+.keputusan .mut { font-size: .8rem; }
+
+.clock { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.clock b { font: 700 1.8rem "Barlow Semi Condensed", sans-serif; }
+.periode { padding: 3px 10px; border-radius: 999px; background: #223340; font-weight: 600; font-size: .85rem; }
+.card label.check { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; font-size: .9rem; }
+.card input[type="time"], .card select {
+  flex: 1; min-width: 0; padding: 7px 10px; font: inherit; font-size: .92rem; color: var(--ink);
+  background: #0f161c; border: 1px solid var(--line); border-radius: 8px; color-scheme: dark;
+}
+.card input[type="time"]:focus-visible, .card select:focus-visible { outline: 3px solid #7cc3dd; outline-offset: 2px; }
+.quick, .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+.grid4 { margin: 10px 0 8px; }
+.quick .btn, .grid4 .btn { padding: 7px 4px; font-size: .82rem; }
+.inline > .btn { white-space: nowrap; }
+.btn.danger { background: #b3281a; border-color: #b3281a; color: #fff; }
+.btn.danger:hover { background: #cf3524; }
+.btn.wide { width: 100%; margin-top: 8px; }
+.card .inline { margin-top: 2px; }
+
+/* ===== isi SVG tambahan ===== */
+#tint { pointer-events: none; transition: opacity 1.2s; }
+.siren.a { fill: #ff2a2a; animation: sirA .5s steps(2) infinite; }
+.siren.b { fill: #2a7bff; animation: sirB .5s steps(2) infinite; }
+@keyframes sirA { 0% { opacity: 1; } 50% { opacity: .15; } }
+@keyframes sirB { 0% { opacity: .15; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .siren.a, .siren.b { animation: none; opacity: 1; } }
