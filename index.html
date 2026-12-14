@@ -27,7 +27,11 @@
       <div class="hud-big" id="sJalur">–</div>
       <div class="hud-txt"><b id="sFase">Menunggu data</b><span id="sSisa">Belum ada koneksi</span></div>
     </div>
-    <svg id="scene" viewBox="0 0 1000 700" role="img" aria-label="Persimpangan empat jalur dengan lampu lalu lintas, mobil, pejalan kaki, sensor ultrasonik, dan buzzer">
+    <div class="hud2">
+      <b id="sJam">--:--</b>
+      <span id="sPeriode">Belum ada data</span>
+    </div>
+    <svg id="scene" viewBox="0 0 1000 700" role="img" aria-label="Persimpangan empat jalur dengan lampu lalu lintas, mobil, pejalan kaki, sensor ultrasonik, buzzer, dan mobil pemadam kebakaran">
       <rect width="1000" height="700" class="grass"/>
       <g id="flat" transform="matrix(1 .5 -1 .5 500 350)">
         <path class="walk" d="M-900-115H-115V-900H115V-115H900V115H115V900H-115V115H-900Z"/>
@@ -38,19 +42,42 @@
         <line class="dash" x1="0" y1="140" x2="0" y2="900"/>
       </g>
       <g id="obj"></g>
+      <rect id="tint" width="1000" height="700" fill="#0a1a4a" opacity="0"/>
     </svg>
-    <p class="hint">Klik tombol biru di pinggir jalan: pejalan kaki akan berjalan, menekan tombol, lalu menyeberang saat lampu jalurnya merah.</p>
+    <p class="hint">Klik tombol biru di pinggir jalan: pejalan kaki akan berjalan, menekan tombol, lalu menyeberang saat jalurnya dan jalur di depannya merah.</p>
   </section>
 
   <aside class="side">
+    <section class="card">
+      <h2>Mode sistem</h2>
+      <span id="mNama" class="mode-badge otomatis">Otomatis</span>
+      <p id="mInfo" class="mut small"></p>
+      <p class="keputusan"><span class="mut">Keputusan</span><b id="mKet">–</b></p>
+    </section>
     <section class="card">
       <h2>Jalur</h2>
       <div id="rows"></div>
     </section>
     <section class="card">
+      <h2>Waktu</h2>
+      <div class="clock"><b id="cJam">--:--:--</b><span id="cPeriode" class="periode">–</span></div>
+      <label class="check"><input id="inReal" type="checkbox" checked> Ikuti jam perangkat</label>
+      <div class="inline">
+        <input id="inJam" type="time" aria-label="Jam simulasi">
+        <button id="btnJam" class="btn">Atur jam</button>
+      </div>
+      <div class="quick">
+        <button class="btn" data-jam="07:00">Pagi</button>
+        <button class="btn" data-jam="12:00">Siang</button>
+        <button class="btn" data-jam="16:00">Sore</button>
+        <button class="btn" data-jam="21:00">Malam</button>
+      </div>
+      <p class="mut small">Pagi 05.00–10.59, siang 11.00–14.59, sore 15.00–17.59, malam 18.00–04.59.</p>
+    </section>
+    <section class="card">
       <h2>Sensor ultrasonik</h2>
       <div id="sensors"></div>
-      <p class="mut small">Garis putih pada bar adalah batas deteksi. Objek yang terdeteksi memunculkan mobil yang menunggu di lampu merah.</p>
+      <p class="mut small">Garis putih pada bar adalah batas deteksi. Makin dekat objeknya, makin panjang antrean: padat di bawah 60% batas, macet di bawah 30%.</p>
     </section>
     <section class="card">
       <h2>Buzzer</h2>
@@ -58,6 +85,33 @@
         <span class="chip" id="bz0">Buzzer 1 · Jalur 1 &amp; 2</span>
         <span class="chip" id="bz1">Buzzer 2 · Jalur 3 &amp; 4</span>
       </div>
+    </section>
+    <section class="card">
+      <h2>Kontrol manual</h2>
+      <button id="btnManual" class="btn" aria-pressed="false">Mode manual: mati</button>
+      <div class="grid4">
+        <button class="btn" data-hj="1">Hijau J1</button>
+        <button class="btn" data-hj="2">Hijau J2</button>
+        <button class="btn" data-hj="3">Hijau J3</button>
+        <button class="btn" data-hj="4">Hijau J4</button>
+      </div>
+      <div class="inline">
+        <button id="btnMerah" class="btn">Semua merah</button>
+        <button id="btnLanjut" class="btn">Jalur berikutnya</button>
+      </div>
+      <p class="mut small">Hanya satu jalur yang bisa hijau. Peralihan selalu lewat kuning, dan jalur penyeberangan yang aktif tetap merah.</p>
+    </section>
+    <section class="card">
+      <h2>Mode darurat</h2>
+      <div class="inline">
+        <select id="selDarurat" aria-label="Jalur kendaraan darurat">
+          <option value="1">Jalur 1</option><option value="2">Jalur 2</option>
+          <option value="3">Jalur 3</option><option value="4">Jalur 4</option>
+        </select>
+        <button id="btnDarurat" class="btn danger">Panggil pemadam</button>
+      </div>
+      <button id="btnBatalDarurat" class="btn wide">Batalkan darurat</button>
+      <p id="dInfo" class="mut small">Jalur yang dilalui mobil pemadam otomatis hijau, jalur lain merah.</p>
     </section>
     <section class="card">
       <h2>Log</h2>
